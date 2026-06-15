@@ -1,0 +1,9 @@
+[submodule "DataPreparing"]
+	path = DataPreparing
+	url = https://github.com/olegpecheneg/study
+	branch = refactoring/dataprep-modularization
+
+[submodule "MitoFragilityScore"]
+	path = MitoFragilityScore
+	url = https://github.com/NathanFiorellino/MitoFragilityScore.git
+	branch = main
