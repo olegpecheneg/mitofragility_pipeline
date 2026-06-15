@@ -44,6 +44,7 @@ for path in "${DATA_DIR}" "${MITO_DIR}" ; do
   else
     if [[ -d "${path}/.git" || -f "${path}/.git" ]]; then
       echo "Using existing repository at ${path}."
+      git submodule init "${path}"
       git add "${path}"
     else
       echo "Error: Existing path ${path} is not a git repository." >&2

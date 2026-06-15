@@ -32,7 +32,8 @@ if (-Not (Test-Path 'DataPreparing')) {
     git submodule add -b $DataBranch $DataRepoUrl DataPreparing
 } else {
     if (Test-Path 'DataPreparing\.git' -PathType Any) {
-        Write-Host 'Using existing DataPreparing repository.'
+            Write-Host 'Using existing DataPreparing repository.'
+        git submodule init DataPreparing | Out-Null
         git add DataPreparing | Out-Null
     } else {
         Write-Error 'Existing DataPreparing path is not a git repository.'
@@ -45,7 +46,8 @@ if (-Not (Test-Path 'MitoFragilityScore')) {
     git submodule add -b $MitoBranch $MitoRepoUrl MitoFragilityScore
 } else {
     if (Test-Path 'MitoFragilityScore\.git' -PathType Any) {
-        Write-Host 'Using existing MitoFragilityScore repository.'
+            Write-Host 'Using existing MitoFragilityScore repository.'
+        git submodule init MitoFragilityScore | Out-Null
         git add MitoFragilityScore | Out-Null
     } else {
         Write-Error 'Existing MitoFragilityScore path is not a git repository.'
