@@ -2,29 +2,103 @@
 
 Complete automated pipeline for mitochondrial fragility score analysis combining DataPreparing SNV generation with MitoFragilityScore Docker analysis.
 
+**Root Repository**: https://github.com/olegpecheneg/mitofragility_pipeline
+
+This is a **wrapper repository** using Git submodules:
+- `DataPreparing/` — SNV generation pipeline (submodule)
+- `MitoFragilityScore/` — Docker-based fragility scoring (submodule)
+
 ## 📋 Table of Contents
 
-1. [Quick Start](#quick-start)
-2. [System Requirements](#system-requirements)
-3. [Installation](#installation)
-4. [Project Structure](#project-structure)
-5. [How to Use](#how-to-use)
-6. [Pipeline Architecture](#pipeline-architecture)
-7. [Troubleshooting](#troubleshooting)
-8. [Documentation](#documentation)
+1. [Repository Structure](#repository-structure)
+2. [Quick Start](#quick-start)
+3. [System Requirements](#system-requirements)
+4. [Installation](#installation)
+5. [Project Structure](#project-structure)
+6. [How to Use](#how-to-use)
+7. [Pipeline Architecture](#pipeline-architecture)
+8. [Troubleshooting](#troubleshooting)
+9. [Documentation](#documentation)
+
+---
+
+## 🏗️ Repository Structure
+
+This root wrapper repository integrates two independent Git repositories as submodules:
+
+```
+MitoFragility/
+├── .git/                      # Root wrapper git repository
+├── .gitmodules                # Submodule configuration
+├── README.md                  # This file
+├── DataPreparing/             # Submodule: SNV generation (your repo)
+│   └── .git/                  # Independent DataPreparing repository
+├── MitoFragilityScore/        # Submodule: Docker analysis tool (external)
+│   └── .git/                  # Independent MitoFragilityScore repository
+├── scripts/                   # SLURM orchestration scripts
+│   ├── orchestrate_pipeline.slurm
+│   ├── step1_dataprep_snv_generation.slurm
+│   ├── step2_prepare_mitofrags_input.slurm
+│   ├── step3_run_mitofrags_docker.slurm
+│   ├── step4_visualize_and_archive.slurm
+│   ├── bootstrap_wrapper.sh
+│   └── bootstrap_wrapper.ps1
+├── config/                    # Pipeline configuration
+└── {logs,results}/            # Pipeline outputs (gitignored)
+```
+
+### Cloning and Initialization
+
+To clone this wrapper with all submodules:
+
+```bash
+git clone --recursive https://github.com/olegpecheneg/mitofragility_pipeline
+cd MitoFragility
+```
+
+If you already cloned without `--recursive`, initialize submodules:
+
+```bash
+git submodule init
+git submodule update --recursive
+```
+
+Or run the automatic bootstrap script:
+
+```bash
+# Bash
+bash scripts/bootstrap_wrapper.sh
+
+# PowerShell
+.\scripts\bootstrap_wrapper.ps1
+```
 
 ---
 
 ## 🚀 Quick Start
 
-If you have everything set up, run the complete pipeline with:
+### 1. Clone with submodules
 
 ```bash
-cd /path/to/MitoFragility
+git clone --recursive https://github.com/olegpecheneg/mitofragility_pipeline MitoFragility
+cd MitoFragility
+```
+
+### 2. Prepare input data
+
+Place your FASTA files in `DataPreparing/fastas/`:
+
+```bash
+cp your_sequences/*.fasta DataPreparing/fastas/
+```
+
+### 3. Run the pipeline
+
+```bash
 sbatch scripts/orchestrate_pipeline.slurm
 ```
 
-Then monitor progress:
+### 4. Monitor progress
 
 ```bash
 squeue -j <job_id>
@@ -65,12 +139,29 @@ Results will be in `results/` directory.
 
 ## 📦 Installation
 
-### Step 1: Clone or Set Up Repository
+### Step 1: Clone Repository with Submodules
 
 ```bash
-# Clone this repository
-git clone <repository-url> /path/to/MitoFragility
-cd /path/to/MitoFragility
+# Clone this wrapper repository with all submodules
+git clone --recursive https://github.com/olegpecheneg/mitofragility_pipeline MitoFragility
+cd MitoFragility
+```
+
+If you already cloned without `--recursive`, initialize submodules now:
+
+```bash
+git submodule init
+git submodule update --recursive
+```
+
+Or run the automatic bootstrap script (Windows/Linux):
+
+```bash
+# Linux/Mac with Bash
+bash scripts/bootstrap_wrapper.sh
+
+# Windows with PowerShell
+.\scripts\bootstrap_wrapper.ps1
 ```
 
 ### Step 2: Verify Directory Structure
