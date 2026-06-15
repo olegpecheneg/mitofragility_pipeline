@@ -1,0 +1,14 @@
+# Root repository ignore rules for the wrapper workspace
+
+# Ignore generated runtime files
+logs/
+results/
+*.log
+*.tmp
+__pycache__/
+*.pyc
+.venv/
+
+# Ignore user environment files
+*.env
+.env.local
