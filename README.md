@@ -1,688 +1,158 @@
 # MitoFragility Pipeline
 
-Complete automated pipeline for mitochondrial fragility score analysis combining DataPreparing SNV generation with MitoFragilityScore Docker analysis.
+How does a single mitochondrial DNA substitution change the predicted hybridization energy of a DIID structure?
 
-**Root Repository**: https://github.com/olegpecheneg/mitofragility_pipeline
+DIID stands for *Direct–Inverted–Inverted–Direct*. In this arrangement, a pair of direct repeats flanks a pair of inverted repeats. Shamanskiy et al. proposed that these nested repeats can bring distant sites of mitochondrial DNA into contact during replication and contribute to deletion formation.
 
-This is a **wrapper repository** using Git submodules:
-- `DataPreparing/` — SNV generation pipeline (submodule)
-- `MitoFragilityScore/` — Docker-based fragility scoring (submodule)
+This pipeline compares the same candidate structure in two sequences, the human mitochondrial reference (REF) and a sequence carrying an alternative allele (ALT). Each candidate, called a construct, has four arm coordinates and six sequence windows. Matching constructs by their coordinates lets us isolate the predicted energy change associated with a variant.
 
-## 📋 Table of Contents
+## Scope and authorship
 
-1. [Repository Structure](#repository-structure)
-2. [Quick Start](#quick-start)
-3. [System Requirements](#system-requirements)
-4. [Installation](#installation)
-5. [Project Structure](#project-structure)
-6. [How to Use](#how-to-use)
-7. [Pipeline Architecture](#pipeline-architecture)
-8. [Troubleshooting](#troubleshooting)
-9. [Documentation](#documentation)
+I developed the workflow for my bioengineering and bioinformatics thesis at Immanuel Kant Baltic Federal University. The study focused on synonymous mtDNA variants associated with phenotypes in UK Biobank.
 
----
+I wrote the [data preparation and analysis code](DataPreparing), automated execution on a Linux cluster, and implemented construct matching, statistical analysis and interactive reports. I used the DIID hypothesis from Shamanskiy et al. and the [MitoFragilityScore](MitoFragilityScore) engine by Nathan Fiorellino for construct generation, ViennaRNA energy calculations and fragility scoring.
 
-## 🏗️ Repository Structure
+## Quick start with Docker
 
-This root wrapper repository integrates two independent Git repositories as submodules:
-
-```
-MitoFragility/
-├── .git/                      # Root wrapper git repository
-├── .gitmodules                # Submodule configuration
-├── README.md                  # This file
-├── DataPreparing/             # Submodule: SNV generation (your repo)
-│   └── .git/                  # Independent DataPreparing repository
-├── MitoFragilityScore/        # Submodule: Docker analysis tool (external)
-│   └── .git/                  # Independent MitoFragilityScore repository
-├── scripts/                   # SLURM orchestration scripts
-│   ├── orchestrate_pipeline.slurm
-│   ├── step1_dataprep_snv_generation.slurm
-│   ├── step2_prepare_mitofrags_input.slurm
-│   ├── step3_run_mitofrags_docker.slurm
-│   ├── step4_visualize_and_archive.slurm
-│   ├── bootstrap_wrapper.sh
-│   └── bootstrap_wrapper.ps1
-├── config/                    # Pipeline configuration
-└── {logs,results}/            # Pipeline outputs (gitignored)
-```
-
-### Cloning and Initialization
-
-To clone this wrapper with all submodules:
+Use Linux x86-64 or WSL2 with Docker running. Clone recursively to retrieve both pinned submodules. If you already have this revision with the submodules checked out, start at the build step.
 
 ```bash
-git clone --recursive https://github.com/olegpecheneg/mitofragility_pipeline
-cd MitoFragility
+git clone --recurse-submodules https://github.com/olegpecheneg/mitofragility_pipeline.git
+cd mitofragility_pipeline
+bash scripts/build.sh
+mkdir -p results
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/results:/output" mitofragility:local
 ```
 
-If you already cloned without `--recursive`, initialize submodules:
+The default command analyzes the two upstream fixtures in the short test interval. Open `results/<run-id>/report/index.html` in a browser. Keep the report directory together so the charts can load the bundled Plotly library offline.
+
+The [Dockerfile](Dockerfile) packages the orchestration code, scoring engine, analysis modules, reference and demo inputs. The Linux AMD64 base image is pinned by digest. Python 3.12 dependencies are pinned by version and wheel SHA-256 in [requirements.txt](DataPreparing/requirements.txt).
+
+The [CI workflow](.github/workflows/test.yml) builds the image on pushes and pull requests. It runs unit tests during the build, then executes the image offline and checks sample IDs, paired values, report links and archive contents. It does not publish an image.
+
+## Input data
+
+For a single-variant experiment, supply one full-length FASTA per substitution. Each file must contain one uppercase record using A, C, G, T or N. The filename stem becomes the sample ID. Use letters, digits and underscores because the engine uses hyphens as ID separators.
+
+Place the FASTA files for one experiment in `samples/`. Only files ending in `.fasta` directly inside this directory are selected. Run the entire reference interval with the following command.
 
 ```bash
-git submodule init
-git submodule update --recursive
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/samples:/input:ro" -v "$PWD/results:/output" \
+  mitofragility:local --input /input --output /output --region Full
 ```
 
-Or run the automatic bootstrap script:
+| Region | Coordinates in the reference | Purpose |
+| --- | --- | --- |
+| `Short_Test` | 10–1,999 | Default smoke test |
+| `Full` | 1–16,569 | Whole linear reference |
+
+The upstream loader uses a one-based start and an exclusive end. Full is encoded as `[1, 16570)`. This interval covers the reference once. It does not add windows spanning the circular junction.
+
+## Prepare alternative sequences from a table
+
+Skip this step if you already have the FASTA files. For a CSV, use the columns `position,ref_allele,alt_allele` with one-based coordinates. Save the table as `tables/variants.csv` and choose a new output directory.
 
 ```bash
-# Bash
-bash scripts/bootstrap_wrapper.sh
-
-# PowerShell
-.\scripts\bootstrap_wrapper.ps1
+mkdir -p prepared
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/tables:/tables:ro" -v "$PWD/prepared:/prepared" \
+  --entrypoint python mitofragility:local /app/DataPreparing/run_pipeline.py \
+  generate --csv /tables/variants.csv --region Full --output /prepared/samples
 ```
 
----
+For the MitoPhewas workbook format, replace `--csv /tables/variants.csv` with `--excel /tables/associations.xlsx --fdr 0.05`. Select the threshold for your study. The workbook reader filters on the supplied FDR column and treats the minor allele as the proposed alternative. Check allele orientation before interpreting skipped rows.
 
-## 🚀 Quick Start
+Optional filters include `--positions` and `--trait` for Excel, and `--interval chrM:1000-2000` or `--exclude-snps '1555A>G'` for either source. Supply an annotated input set when restricting a study to synonymous substitutions.
 
-### 1. Clone with submodules
+Inspect `prepared/samples/generation.csv` for generated and skipped variants. Mount `$PWD/prepared/samples` as `/input` in the scoring command above.
+
+## Execution and data flow
+
+1. **Preparation.** The wrapper creates a fresh directory, copies the selected inputs and records their SHA-256 hashes, reference and interval in a manifest.
+2. **Scoring.** MitoFragilityScore builds reference and sample constructs, calculates the three energy channels and writes raw scores.
+3. **Pairing.** [The reporter](DataPreparing/dataprep/report.py) matches affected constructs to the reference within each center using the construct ID suffix. Relative files can be sparse or reordered. Unmatched and duplicate IDs stop the run.
+4. **Analysis.** [The export module](DataPreparing/dataprep/exports.py) writes paired observations, descriptive statistics, distribution plots and searchable scatter plots.
+5. **Archiving.** A completed run produces a work directory and a matching `.tar.gz` containing reports, settings, execution logs and raw computational outputs.
+
+## Reading the reports
+
+The summary uses **ALT − REF** in kcal/mol. A negative value means lower predicted energy for ALT. The original distribution analysis and two-standard-deviation outlier tables use **REF − ALT**. Their signs are reversed relative to the summary.
+
+| Output under `report/` | Contents |
+| --- | --- |
+| `index.html`, `summary.csv` | Mean energy changes, ranges in CSV and links by sample |
+| `<sample>/comparison.html` | All three energy channels on shared REF and ALT axes |
+| `<sample>/*_comparison_interactive.html` | One scatter per channel. Select a point to inspect a construct, its arm positions, sequence windows and three energy pairs |
+| `<sample>/*_master_data.json` | Paired measurements, variant positions, alleles and construct metadata |
+| `<sample>/*_sequence_search.csv` | Six sequence windows and energies for each point |
+| `<sample>/*_comparison.png`, `*.txt` | Static scatter plots, detailed records and outlier counts |
+| `<sample>/<channel>/` | REF, ALT and difference distributions, interactive plots and statistics in JSON for at least ten pairs |
+
+EnergyLeft compares windows 1 and 2, EnergyRight compares windows 3 and 4, and Energy uses the combined windows 5 and 6. The engine calculates the combined energy independently. Do not sum the two component energies.
+
+Use the scatter filters to search by sequence, position or energy and download selected points as CSV or JSON. Statistical reports include paired Wilcoxon tests, distribution summaries and tail fits where the data support them. Overlapping constructs share sequence, so interpret these tests as exploratory.
+
+## Cohort and cross-variant analysis
+
+Every run builds the cohort report before archiving. Follow the first link in `report/index.html` to `report/_cohort/index.html`. The report also includes `statistics.csv` and `statistics.json`. The sample name `_cohort` is reserved.
+
+Each channel has histograms, empirical cumulative distributions and descriptive statistics for REF, ALT and paired ALT − REF. Two weighting schemes answer different questions.
+
+- **Construct pairs** pools every matched pair. Samples with many affected constructs contribute more observations.
+- **Sample means** first averages REF and ALT within each sample. Each sample has equal weight. For one unique substitution per sample this gives a distribution of variant means.
+
+The report includes the Anderson–Darling normality check and paired Wilcoxon test when applicable, plus generalized Pareto fits for sufficiently populated tails. Statistical tests across overlapping constructs are exploratory.
+
+The pipeline automatically runs Manhattan, volcano, strip, gene boxplots and signed extreme rankings for panels with at least two samples, one substitution per sample, unique sites and at least three pairs per channel in each sample. The default paired test is Wilcoxon with FDR 0.05. The substitution heatmap requires at least three distinct sites with the same substitution type. The report explains omissions and keeps the descriptive distributions even when the panel is ineligible.
+
+To rebuild the reports from an existing run without repeating the energy calculations, run `python DataPreparing/run_pipeline.py report results/RUN_ID` in the installed environment. This updates the work directory only. A normal pipeline run includes all generated reports in its archive.
+
+## Cluster execution with SLURM and Singularity
+
+I submitted jobs over SSH to an Ubuntu cluster managed by SLURM. Singularity ran the workload on compute nodes. The current workflow builds one Docker image on a build host and converts that image to a portable SIF file. Compute nodes only need Singularity or Apptainer and access to shared storage.
+
+On the build host, export the image and convert it with Singularity.
 
 ```bash
-git clone --recursive https://github.com/olegpecheneg/mitofragility_pipeline MitoFragility
-cd MitoFragility
+docker save -o mitofragility.tar mitofragility:local
+singularity build mitofragility.sif docker-archive:"$PWD/mitofragility.tar"
 ```
 
-### 2. Prepare input data
-
-Place your FASTA files in `DataPreparing/fastas/`:
+Transfer the SIF, the submission script and the samples to shared storage. On the login node, load the site's container runtime and submit from the project directory.
 
 ```bash
-cp your_sequences/*.fasta DataPreparing/fastas/
+export MITO_SIF="$PWD/mitofragility.sif"
+export MITO_INPUT="$PWD/samples"
+sbatch scripts/orchestrate_pipeline.slurm --region Full
+squeue -u "$USER"
 ```
 
-### 3. Run the pipeline
+The [submission script](scripts/orchestrate_pipeline.slurm) requests 32 CPUs, 128 GiB RAM and 24 hours for one job. Adjust the allocation and wall time to the cluster policy. The engine has its own worker settings. Reserving 32 CPUs does not automatically start 32 workers.
+
+## Native verification
+
+On x86-64 Linux with Python 3.12, the following route runs the same engine and reports without a container. The two renamed fixtures exercise identifiers containing underscores.
 
 ```bash
-sbatch scripts/orchestrate_pipeline.slurm
-```
-
-### 4. Monitor progress
-
-```bash
-squeue -j <job_id>
-tail -f logs/*.log
-```
-
-Results will be in `results/` directory.
-
----
-
-## 💻 System Requirements
-
-### Required Software
-- **SLURM** (job scheduler) - for cluster execution
-- **Docker** - for running MitoFragilityScore container
-- **Python 3.8+** - for DataPreparing pipeline
-- **Git** - for version control
-
-### Python Dependencies
-- numpy
-- pandas
-- matplotlib
-- plotly
-- mplcursors
-- mpld3
-- biopython
-
-### Hardware Recommendations
-- **CPU**: 32+ cores total
-- **RAM**: 128+ GB total
-- **Storage**: 500 GB+ for analysis
-
-### Optional
-- ViennaRNA (for advanced analyses)
-- Docker Compose (for container management)
-
----
-
-## 📦 Installation
-
-### Step 1: Clone Repository with Submodules
-
-```bash
-# Clone this wrapper repository with all submodules
-git clone --recursive https://github.com/olegpecheneg/mitofragility_pipeline MitoFragility
-cd MitoFragility
-```
-
-If you already cloned without `--recursive`, initialize submodules now:
-
-```bash
-git submodule init
-git submodule update --recursive
-```
-
-Or run the automatic bootstrap script (Windows/Linux):
-
-```bash
-# Linux/Mac with Bash
-bash scripts/bootstrap_wrapper.sh
-
-# Windows with PowerShell
-.\scripts\bootstrap_wrapper.ps1
-```
-
-### Step 2: Verify Directory Structure
-
-Ensure you have this structure:
-
-```
-MitoFragility/
-├── DataPreparing/          # SNV generation and analysis
-│   ├── dataprep/           # Python modules
-│   ├── config/             # Configuration files
-│   ├── fastas/             # Input FASTA files
-│   ├── input/              # Processed input files
-│   ├── output/             # Generated outputs
-│   ├── raw_data/           # Raw SNP data (to be added)
-│   ├── logs/               # Pipeline logs
-│   └── requirements.txt    # Python dependencies
-│
-├── MitoFragilityScore/     # Colleague's Docker-based tool
-│   ├── src/                # Application code
-│   ├── Individuals/        # Input: individual sequences
-│   ├── Sequences/          # Reference and relative sequences
-│   ├── Constructs/         # Output: generated constructs
-│   ├── Energies/           # Output: energy calculations
-│   ├── Fragility/          # Output: fragility scores
-│   ├── Dockerfile          # Container definition
-│   └── settings.json       # Pipeline settings
-│
-├── scripts/                # SLURM orchestration scripts
-│   ├── orchestrate_pipeline.slurm
-│   ├── step1_dataprep_snv_generation.slurm
-│   ├── step2_prepare_mitofrags_input.slurm
-│   ├── step3_run_mitofrags_docker.slurm
-│   └── step4_visualize_and_archive.slurm
-│
-├── config/                 # Project-level configuration
-├── logs/                   # Centralized logs
-└── results/                # Final outputs
-```
-
-### Step 3: Configure Python Environment
-
-```bash
-cd DataPreparing
-
-# Create virtual environment
-python3 -m venv .venv
-
-# Activate it
-source .venv/bin/activate  # Linux/macOS
-# or
-.venv\Scripts\activate     # Windows
-
-# Install dependencies
-pip install -r requirements.txt
-```
-
-### Step 4: Prepare Input Data
-
-Place your input FASTA files in:
-```
-DataPreparing/fastas/
-```
-
-Example:
-```
-DataPreparing/fastas/
-├── individual_1.fasta
-├── individual_2.fasta
-└── individual_3.fasta
-```
-
-### Step 5: Verify Docker Setup
-
-```bash
-docker --version
-cd MitoFragilityScore
-docker build -t mitofrags:latest .
-```
-
----
-
-## 📂 Project Structure Explanation
-
-### DataPreparing/
-
-**Purpose**: Generate SNV (Single Nucleotide Variant) files and perform initial statistical analysis.
-
-**Key Components**:
-- `dataprep/` - Python modules for:
-  - `data_loader.py` - Load and parse input data
-  - `snv_filter.py` - Filter and validate SNVs
-  - `stats_utils.py` - Statistical analysis
-  - `plots.py` - Visualization functions
-  - `html_generator.py` - Generate HTML reports
-  - `runner.py` - Main execution logic
-
-**Configuration**:
-- `config/pipeline_config.conf` - Pipeline parameters
-- `requirements.txt` - Python dependencies
-
-**Directories**:
-- `fastas/` - **[INPUT]** Individual FASTA sequences
-- `raw_data/` - **[INPUT]** Raw SNP variant data
-- `input/` - **[INTERNAL]** Processed input files
-- `output/` - **[OUTPUT]** Generated SNV files and analysis
-- `logs/` - **[LOGS]** Execution logs
-
-### MitoFragilityScore/
-
-**Purpose**: Calculate fragility scores using Docker container (colleague's code).
-
-**Do Not Push**: This is colleague's code - never push changes to this directory.
-
-**Input Structure**:
-```
-Individuals/
-├── *.fasta                           # Individual genome sequences
-├── group_file.json                   # Group definitions
-└── individuals_information.json      # Individual→reference mapping
-
-Sequences/
-├── Reference/
-│   └── *.fasta                       # Reference genomes (g38_Mt, etc.)
-└── Relative/
-    └── *.csv                         # Mutation sequences in CSV format
-```
-
-**Output Structure**:
-```
-Constructs/        # Generated DNA constructs
-Energies/          # Calculated energy values
-Fragility/         # Fragility scores
-Executions/        # Execution logs and metadata
-```
-
-### scripts/
-
-**Purpose**: SLURM orchestration for cluster execution.
-
-**Files**:
-1. `orchestrate_pipeline.slurm` - Master orchestrator (run this!)
-2. `step1_dataprep_snv_generation.slurm` - Run DataPreparing
-3. `step2_prepare_mitofrags_input.slurm` - Prepare input for Docker
-4. `step3_run_mitofrags_docker.slurm` - Run Docker analysis
-5. `step4_visualize_and_archive.slurm` - Generate visualizations & archive
-
----
-
-## 🎯 How to Use
-
-### Option 1: Automated Pipeline (Recommended)
-
-Submit the complete orchestrated pipeline:
-
-```bash
-cd /path/to/MitoFragility
-sbatch scripts/orchestrate_pipeline.slurm
-```
-
-**What happens**:
-1. Orchestrator validates environment
-2. Submits Step 1 (DataPreparing SNV generation)
-3. Step 2 starts after Step 1 completes (prepare input)
-4. Step 3 starts after Step 2 completes (Docker analysis)
-5. Step 4 starts after Step 3 completes (visualization & archive)
-
-**Monitor progress**:
-```bash
-# Check job status
-squeue
-
-# View all logs
-tail -f logs/*.log
-
-# View specific stage
-tail -f logs/step1_*.log
-tail -f logs/step2_*.log
-tail -f logs/step3_*.log
-tail -f logs/step4_*.log
-```
-
-### Option 2: Manual Step Execution
-
-Run each step individually:
-
-```bash
-# Step 1: Generate SNVs
-sbatch scripts/step1_dataprep_snv_generation.slurm
-
-# Wait for completion, then Step 2
-sbatch scripts/step2_prepare_mitofrags_input.slurm
-
-# Wait for completion, then Step 3
-sbatch scripts/step3_run_mitofrags_docker.slurm
-
-# Wait for completion, then Step 4
-sbatch scripts/step4_visualize_and_archive.slurm
-```
-
-### Option 3: Local/Debug Execution
-
-Run DataPreparing locally:
-
-```bash
-cd DataPreparing
+python3.12 -m venv .venv
 source .venv/bin/activate
-python run_pipeline.py
+python -m pip install --only-binary=:all: --require-hashes -r DataPreparing/requirements.txt
+python -m unittest discover -s tests
+mkdir demo-input
+cp MitoFragilityScore/Individuals/test_individual_1.fasta demo-input/patient_001.fasta
+cp MitoFragilityScore/Individuals/test_individual_2.fasta demo-input/test_individual_7_snv_3.fasta
+python pipeline.py --input demo-input --output demo-results
+python tests/check_demo.py demo-results
 ```
 
----
+## Performance and computational limits
 
-## 🏗️ Pipeline Architecture
+Runtime, memory and disk usage depend on interval length, construct spacing and sample count. Full runs can produce large CSV files and interactive reports. For large panels, process batches separately and retain the master JSON files for later comparison. No performance benchmark is available.
 
-### Execution Flow
+## References
 
-```
-INPUT DATA
-    ↓
-┌─────────────────────────────────────┐
-│ STEP 1: DataPreparing (6 hours)     │
-│ - Reads FASTA files                 │
-│ - Processes SNP data                │
-│ - Generates SNV CSV files           │
-│ - Outputs: output/*.csv             │
-└─────────────────────────────────────┘
-    ↓
-┌─────────────────────────────────────┐
-│ STEP 2: Prepare Input (1 hour)      │
-│ - Copy FASTA→MitoFragilityScore/    │
-│ - Copy CSV→Sequences/Relative/      │
-│ - Update JSON configuration         │
-└─────────────────────────────────────┘
-    ↓
-┌─────────────────────────────────────┐
-│ STEP 3: Docker Analysis (12 hours)  │
-│ - Build Docker image (if needed)    │
-│ - Run analysis in container         │
-│ - Outputs: Energies/, Fragility/    │
-└─────────────────────────────────────┘
-    ↓
-┌─────────────────────────────────────┐
-│ STEP 4: Visualize & Archive (2 hrs) │
-│ - Generate HTML visualizations      │
-│ - Collect all results               │
-│ - Create compressed archive         │
-│ - Generate summary report           │
-└─────────────────────────────────────┘
-    ↓
-FINAL RESULTS (in results/ directory)
-```
-
-### Data Flow
-
-```
-DataPreparing/
-├── fastas/ (input) ──→ SNV analysis ──→ output/*.csv
-│                                            ↓
-MitoFragilityScore/                     Step 2: Copy/update
-├── Individuals/ ←─────────────────────────┘
-├── Sequences/Relative/ ←─ (SNV CSV files)
-│                                ↓
-Docker Container                 │
-├── Process sequences    ←────────┘
-├── Calculate energies
-├── Score fragility
-│                                ↓
-├── Outputs:                 Step 4: Collect
-│  ├── Energies/          ────────→ results/
-│  ├── Fragility/         ────────→ archive
-│  ├── Constructs/        ────────→ summary
-│  └── Executions/        ────────→ reports
-```
-
-### Expected Output
-
-```
-results/
-├── analysis_20260615_143022.tar.gz    # Compressed archive
-├── analysis_20260615_143022.txt       # Summary report
-└── analysis_20260615_143022/
-    ├── 01_dataprep_output/
-    │   ├── *.csv
-    │   └── *.html
-    ├── 02_mitofrags_energies/
-    │   └── *.csv
-    ├── 02_mitofrags_fragility/
-    │   └── *.csv
-    ├── config/
-    │   ├── pipeline_config.conf
-    │   ├── mitofrags_settings.json
-    │   └── mitofrags_config.py
-    └── logs/
-        └── execution_*.log
-```
-
----
-
-## 🔧 Configuration
-
-### DataPreparing Configuration
-
-Edit `config/pipeline_config.conf`:
-
-```ini
-# Paths
-DATA_DIR=./raw_data
-OUTPUT_DIR=./output
-LOG_DIR=./logs
-
-# Parameters
-MIN_SNV_COUNT=5
-MAX_ENERGY_CUTOFF=10.0
-```
-
-### MitoFragilityScore Configuration
-
-Edit `MitoFragilityScore/src/settings.json`:
-
-```json
-{
-    "PipelineExecutionID": "Production Run",
-    "PipelineProcessesToRun": [1, 2, 3, 4, 5, 6],
-    "ReferenceSequence": ["g38_Mt", "Short_Test"],
-    "IndividualsGroup": "Test_group",
-    "Construct Generation Specifications": {
-        "CenterStepSize": 50,
-        "Loop1StepSize": 50
-    }
-}
-```
-
-### SLURM Configuration
-
-Edit resource requirements in each `scripts/stepN_*.slurm`:
-
-```bash
-#SBATCH --cpus-per-task=8      # CPU cores
-#SBATCH --mem=32G              # RAM
-#SBATCH --time=06:00:00        # Max runtime
-```
-
----
-
-## 🐛 Troubleshooting
-
-### Problem: "No FASTA files found"
-
-**Solution**: Add FASTA files to `DataPreparing/fastas/`:
-```bash
-cp your_sequences/*.fasta DataPreparing/fastas/
-```
-
-### Problem: Docker not found
-
-**Solution**: Install Docker or use Python mode:
-```bash
-docker --version
-# If not installed: sudo apt-get install docker.io
-```
-
-### Problem: Python virtual environment error
-
-**Solution**: Recreate it:
-```bash
-cd DataPreparing
-rm -rf .venv
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-### Problem: SLURM job fails
-
-**Solution**: Check logs:
-```bash
-tail -f logs/stepN_*.log
-tail -f logs/errors_stepN_*.log
-```
-
-### Problem: Insufficient memory
-
-**Solution**: Reduce job resources or request higher allocation:
-```bash
-# Edit scripts/stepN_*.slurm
-#SBATCH --mem=96G    # Increase this
-#SBATCH --time=24:00:00  # Or this
-```
-
----
-
-## 📚 Documentation
-
-### Key Files
-
-- `DataPreparing/dataprep/main.py` - Core analysis logic
-- `DataPreparing/dataprep/runner.py` - Orchestration
-- `MitoFragilityScore/readme.md` - Docker tool documentation
-- `MitoFragilityScore/src/MitoFragilityScore.py` - Docker entry point
-
-### Important Notes
-
-**DataPreparing Repository**:
-- GitHub: https://github.com/olegpecheneg/study
-- Branch: `refactoring/dataprep-modularization`
-- Remote: origin/refactoring/dataprep-modularization
-
-**MitoFragilityScore Repository**:
-- GitHub: https://github.com/NathanFiorellino/MitoFragilityScore
-- **⚠️ DO NOT PUSH** - This is colleague's code!
-- Remote: origin/main
-
-### Root Wrapper Repository
-
-This workspace can operate as a root wrapper repository for the full pipeline. It keeps `DataPreparing/` under version control and treats `MitoFragilityScore/` as an external clone.
-
-To initialize or update the external tool, run:
-```bash
-bash scripts/bootstrap_mitofragility_score.sh
-```
-
-If you need to replace the reference sequence information file:
-```bash
-bash scripts/bootstrap_mitofragility_score.sh --ref-info /path/to/reference_sequence_information.json
-```
-
-If you prefer PowerShell on Windows:
-```powershell
-.
-`scripts\bootstrap_mitofragility_score.ps1`
-```
-
-This approach allows a single top-level workspace layout without tracking the colleague-owned `MitoFragilityScore/` repository in the root repository.
-
----
-
-## 📋 Common Tasks
-
-### Run pipeline with custom parameters
-
-Edit `config/pipeline_config.conf` before submitting:
-
-```bash
-# Backup original
-cp config/pipeline_config.conf config/pipeline_config.conf.bak
-
-# Edit
-nano config/pipeline_config.conf
-
-# Run
-sbatch scripts/orchestrate_pipeline.slurm
-```
-
-### Download results from cluster
-
-```bash
-scp -r user@cluster:~/MitoFragility/results/* ./local_results/
-```
-
-### Clean up outputs
-
-```bash
-# Remove old results (keep last 3)
-ls -t results/ | tail -n +4 | xargs rm -r
-
-# Clear logs
-rm logs/*.log
-```
-
-### Check pipeline status
-
-```bash
-# All jobs
-squeue -u $USER
-
-# Specific stage
-squeue -j <job_id>
-
-# Job history
-sacct -j <job_id>
-```
-
----
-
-## ✅ Validation Checklist
-
-Before running the pipeline:
-
-- [ ] Python 3.8+ installed
-- [ ] Docker installed and accessible
-- [ ] SLURM available on cluster
-- [ ] Input FASTA files in `DataPreparing/fastas/`
-- [ ] Python virtual environment created
-- [ ] Dependencies installed (`requirements.txt`)
-- [ ] SLURM scripts are executable
-- [ ] Sufficient disk space (~500 GB)
-- [ ] CPU cores available (recommend 32+)
-- [ ] RAM available (recommend 128+ GB)
-
----
-
-## 📞 Support
-
-For issues:
-
-1. Check logs: `tail -f logs/*.log`
-2. Review this README
-3. Check individual tool documentation:
-   - `MitoFragilityScore/readme.md`
-   - `DataPreparing/README_DATAPREP.md` (if available)
-4. Contact pipeline maintainer
-
----
-
-## 📝 License
-
-- **DataPreparing**: See `DataPreparing/` repository
-- **MitoFragilityScore**: See `MitoFragilityScore/` repository
-- **Pipeline Scripts**: See LICENSE file
-
----
-
-**Last Updated**: June 15, 2026
-**Version**: 1.0.0
+- Shamanskiy V. et al. [Secondary structure of the human mitochondrial genome affects formation of deletions](https://doi.org/10.1186/s12915-023-01606-1). BMC Biology, 2023.
+- Yonova-Doing E. et al. [An atlas of mitochondrial DNA genotype–phenotype associations in the UK Biobank](https://doi.org/10.1038/s41588-021-00868-1). Nature Genetics, 2021.
+- Nathan Fiorellino. [MitoFragilityScore source at the revision used here](https://github.com/NathanFiorellino/MitoFragilityScore/tree/71a490479c128a76aa8995224426c1d52d51e99d).

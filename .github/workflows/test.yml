@@ -1,0 +1,23 @@
+name: Build and verify MitoFragility
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: bash -n scripts/orchestrate_pipeline.slurm && bash scripts/build.sh
+      - name: Run offline on two renamed upstream fixtures
+        run: |
+          mkdir samples results
+          cp MitoFragilityScore/Individuals/test_individual_1.fasta samples/patient_001.fasta
+          cp MitoFragilityScore/Individuals/test_individual_2.fasta samples/test_individual_7_snv_3.fasta
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$PWD/samples:/input:ro" -v "$PWD/results:/output" \
+            mitofragility:local --input /input --output /output
+          python tests/check_demo.py results

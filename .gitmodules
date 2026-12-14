@@ -1,7 +1,7 @@
 [submodule "DataPreparing"]
 	path = DataPreparing
 	url = https://github.com/olegpecheneg/study
-	branch = refactoring/dataprep-modularization
+	branch = main
 
 [submodule "MitoFragilityScore"]
 	path = MitoFragilityScore
