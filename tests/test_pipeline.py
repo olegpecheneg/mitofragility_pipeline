@@ -139,3 +139,157 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(rows), 18)
         self.assertEqual(rows[2]["mean"], -1)
         self.assertFalse((cohort / "group").exists())
+
+
+class RobustTests(unittest.TestCase):
+    @staticmethod
+    def records(d, ref=None):
+        ref = ref if ref is not None else [0] * len(d)
+        return [dict(ref_energy=x, alt_energy=x+y, individual_id="s", energy_type="Energy")
+                for x, y in zip(ref, d, strict=True)]
+
+    def test_ref_alt_swap(self):
+        from dataprep.robust import score
+        records = self.records([-8, -1, 0, 1, 10], [3, 5, 6, 1, 4])
+        a, pa = score(records)
+        b, pb = score([dict(r, ref_energy=r["alt_energy"], alt_energy=r["ref_energy"]) for r in records])
+        for name in ("delta", "robust_z", "rank_change"):
+            self.assertEqual(a["min_"+name], -b["max_"+name])
+            self.assertEqual(a["max_abs_"+name], b["max_abs_"+name])
+            self.assertEqual(a[f"top_abs_1_percent_{name}_mean"], b[f"top_abs_1_percent_{name}_mean"])
+            for p, q in zip(pa, pb):
+                self.assertEqual(p[name], -q[name])
+        for edge in ("best", "worst"):
+            self.assertEqual(a[edge+"_alt_rank_change"], -b[edge+"_ref_rank_change"])
+
+    def test_zero_mad_rare_event(self):
+        from dataprep.robust import score
+        for sign in (-1, 1):
+            s, rows = score(self.records([0]*99+[sign*9]))
+            self.assertIsNone(s["max_abs_robust_z"])
+            self.assertEqual(s["max_abs_delta"], 9)
+            self.assertTrue(rows[-1]["is_max_abs_delta"])
+            self.assertEqual(s["max_abs_rank_change"], 49.5)
+
+    def test_uniform_shift(self):
+        from dataprep.robust import score
+        s, _ = score(self.records([4]*10))
+        self.assertEqual(s["mean_delta"], 4)
+        self.assertEqual(s["max_abs_rank_change"], 0)
+        self.assertIsNone(s["min_robust_z"])
+
+    def test_cutoff_and_ties(self):
+        from dataprep.robust import score
+        s, rows = score(self.records([0]*98+[-4, 4, 5]))
+        self.assertEqual(s["k"], 2)
+        self.assertEqual(s["top_abs_1_percent_delta_mean"], 4.5)
+        self.assertEqual(s["bottom_1_percent_delta_mean"], -2)
+        self.assertEqual(sum(r["top_abs_1_percent_delta"] for r in rows), 3)
+
+    def test_both_z_tails(self):
+        from dataprep.robust import score
+        s, rows = score(self.records([-10,-1,0,1,10]))
+        self.assertAlmostEqual(s["max_robust_z"], 6.7448975)
+        self.assertEqual((s["n_z_negative"], s["n_z_positive"]), (1,1))
+        self.assertEqual(s["scale_source"], "local")
+
+    def test_midrank_endpoints(self):
+        from dataprep.robust import score
+        s, rows = score(self.records([2,-1,-2], [0,1,2]))
+        self.assertEqual(rows[1]["alt_rank"], 1.5)
+        self.assertEqual(s["best_alt_rank_change"], -1)
+        self.assertEqual(s["worst_alt_rank_change"], 2)
+        self.assertEqual(sum(r["rank_change"] for r in rows), 0)
+
+    def test_peer_centering_exclusion_and_channel(self):
+        import json
+        from dataprep.robust import analyze
+        with tempfile.TemporaryDirectory() as root:
+            a,b = [Path(root)/name for name in ("a","b")]
+            a.write_text(json.dumps(self.records([0]*20+[10])))
+            b.write_text(json.dumps([dict(r, individual_id="b") for r in self.records([98,100,102])] +
+                                    [dict(r, energy_type="EnergyLeft") for r in self.records([0]*10)]))
+            s, _ = next(analyze([a,b], "Energy"))
+            self.assertEqual(s["scale_source"], "peer")
+            self.assertAlmostEqual(s["max_robust_z"], 3.37244875)
+            b.write_text(json.dumps(self.records([42]*3)))
+            self.assertEqual(next(analyze([a,b], "Energy"))[0]["scale_source"], "undefined")
+
+    def test_equal_input_weight(self):
+        from dataprep.robust import score
+        records = self.records([0,0,0,4])
+        for r, group in zip(records, "aaab"):
+            r["window_pair"] = group
+        s,_ = score(records)
+        self.assertEqual((s["unique_pairs"], s["mean_delta"], s["unique_mean_delta"]), (2,1,2))
+
+    def test_arithmetic_noise(self):
+        from dataprep.robust import score
+        self.assertEqual(score(self.records([.1]*3, [.2, 1, 2]))[0]["mad"], 0)
+
+    def test_invalid_pairs(self):
+        from dataprep.robust import score
+        for d in ([], [float("inf")], [float("nan")]):
+            with self.assertRaises(ValueError):
+                score(self.records(d))
+
+
+class ReportTests(unittest.TestCase):
+    def test_tied_cdf(self):
+        import numpy as np
+        from dataprep.stats_utils import calculate_survival_and_cdf
+        result = calculate_survival_and_cdf(np.array([0]*8+[1]*2))
+        self.assertEqual(result["cdf"], [.8]*8+[1]*2)
+
+    def test_consistent_sign(self):
+        import numpy as np
+        from dataprep.stats import calculate_outlier_stats
+        from dataprep.stats_utils import calculate_wilcoxon_test
+        ref = np.arange(12, dtype=float)
+        self.assertEqual(calculate_outlier_stats(ref,ref-3)[0],-3)
+        w = calculate_wilcoxon_test(ref,ref-3)
+        self.assertEqual(w["mean_difference"], -3)
+        self.assertIn("ref > alt",w["ref_vs_alt"])
+
+    def test_no_empty_tail_panels(self):
+        import numpy as np
+        from dataprep.plots import create_interactive_analysis_plot
+        fig = create_interactive_analysis_plot("EnergyLeft","diff",np.array([-2]*33+[0]*3),"example")
+        self.assertEqual(len(fig.layout.annotations),4)
+        self.assertEqual(list(fig.data[0].y),[33,3])
+
+    def test_two_large_samples(self):
+        import numpy as np
+        from dataprep.aggregate_plots import levels
+        from dataprep.robust import score
+        x = np.arange(10000,dtype=float)
+        pairs, means = levels([np.column_stack((x,x+1)),np.column_stack((x,x-1))])
+        self.assertEqual((len(pairs),len(means)),(20000,2))
+        s,rows = score(RobustTests.records([0]*9999+[-9]))
+        self.assertEqual(s["k"],100)
+        self.assertAlmostEqual(s["top_abs_1_percent_delta_mean"],.09)
+        self.assertEqual(len(rows),10000)
+
+    def test_gpd_panels_when_supported(self):
+        import numpy as np
+        from dataprep.plots import create_interactive_analysis_plot
+        x = np.random.default_rng(42).normal(size=10000)
+        fig = create_interactive_analysis_plot("Energy","diff",x,"example")
+        self.assertEqual(len(fig.layout.annotations),8)
+
+    def test_strongest_z_two_unchanged_pairs(self):
+        from dataprep.robust import score, sample_block
+        delta = [-4.3]*10+[-3.8]+[-3.6]*4+[-3.4]*6+[-3.3,-3]+[-2.9]*7+[-2.8,-2.5,-1.5,-1,0,0]
+        s,rows = score(RobustTests.records(delta))
+        self.assertAlmostEqual(s["max_abs_robust_z"],4.5865303013)
+        self.assertEqual([r["delta"] for r in rows if r["is_max_abs_robust_z"]],[0,0])
+        html,_ = sample_block(s,rows,0)
+        self.assertIn("Показать 2 из 36",html)
+        self.assertIn("max |ΔR|",html)
+
+    def test_both_signs_share_extreme(self):
+        from dataprep.robust import score, sample_block
+        s,rows = score(RobustTests.records([-9,-1,0,1,9]))
+        html,_ = sample_block(s,rows,0)
+        self.assertIn("selectRows(0,3,9.0,1)",html)
+        self.assertEqual(sum(r["is_max_abs_robust_z"] for r in rows),2)

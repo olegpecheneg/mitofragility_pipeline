@@ -1,6 +1,6 @@
 # MitoFragility Pipeline
 
-How does a single mitochondrial DNA substitution change the predicted hybridization energy of a DIID structure?
+How does a single mitochondrial DNA substitution change predicted duplex energies for sequence windows selected under the DIID hypothesis?
 
 DIID stands for *Direct–Inverted–Inverted–Direct*. In this arrangement, a pair of direct repeats flanks a pair of inverted repeats. Shamanskiy et al. proposed that these nested repeats can bring distant sites of mitochondrial DNA into contact during replication and contribute to deletion formation.
 
@@ -62,9 +62,15 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   generate --csv /tables/variants.csv --region Full --output /prepared/samples
 ```
 
-For the MitoPhewas workbook format, replace `--csv /tables/variants.csv` with `--excel /tables/associations.xlsx --fdr 0.05`. Select the threshold for your study. The workbook reader filters on the supplied FDR column and treats the minor allele as the proposed alternative. Check allele orientation before interpreting skipped rows.
+For the MitoPhewas workbook format, replace `--csv /tables/variants.csv` with `--excel /tables/associations.xlsx --fdr 0.05`. Select the threshold for your study. The workbook reader filters on the supplied FDR column and orients Allele1 and Allele2 against the bundled rCRS. It does not transform phenotype effect estimates. Explicit CSV input must already use reference-first order.
 
-Optional filters include `--positions` and `--trait` for Excel, and `--interval chrM:1000-2000` or `--exclude-snps '1555A>G'` for either source. Supply an annotated input set when restricting a study to synonymous substitutions.
+Optional filters include `--positions` and `--trait` for Excel, and `--interval chrM:1000-2000` or `--exclude-snps '1555A>G'` for either source. Use `--synonymous-only` for substitutions that preserve amino acids in every affected coding frame. The default retains other classes. See generation.csv for codons, genes and selection status. The short demo covers noncoding variants. To prepare the full panel run
+
+```bash
+python DataPreparing/run_pipeline.py generate --region Full --excel DataPreparing/raw_data/MitoPhewas_associations.xlsx --fdr 0.056 --synonymous-only --output syn_panel
+```
+
+This example produces 73 FASTAs from 160 distinct positions. It does not reconstruct the thesis control selection.
 
 Inspect `prepared/samples/generation.csv` for generated and skipped variants. Mount `$PWD/prepared/samples` as `/input` in the scoring command above.
 
@@ -76,13 +82,24 @@ Inspect `prepared/samples/generation.csv` for generated and skipped variants. Mo
 4. **Analysis.** [The export module](DataPreparing/dataprep/exports.py) writes paired observations, descriptive statistics, distribution plots and searchable scatter plots.
 5. **Archiving.** A completed run produces a work directory and a matching `.tar.gz` containing reports, settings, execution logs and raw computational outputs.
 
+## Two-sided effects
+
+Open the construct report for paired energies, extreme values and an interactive rank audit. The glossary under `_cohort/guide.html` explains each column. Manhattan shows signed ALT − REF, available robust Z and ALT rank minus REF rank. Markers stay at their genomic positions. Size increases with frequency. Volcano plots instead show one mean per site against −log10 of the adjusted q-value.
+
+For each matched pair let d = ALT − REF. The robust score is 0.67448975 × (d − median(d)) / MAD, where MAD is the median absolute deviation from the sample median. Only the two legacy tail counts use the [Iglewicz–Hoaglin heuristic](https://www.itl.nist.gov/div898/handbook/eda/section3/eda35h.htm) of 3.5. Ranking uses all available values. A zero energy change can still have a large Z.
+
+If MAD vanishes, use the median of absolute residuals from other samples in the same channel, centered within each sample and pooled by construct. The scale_source field records local, peer or undefined. Empty Z fields preserve all raw effects and ranks. Peer estimates depend on cohort composition.
+
+Ranks start at one for the lowest energy and average ties. For each measure the report includes both signed extremes and the largest magnitude. The bottom, top and largest absolute 1% means use ceil(n/100) entries. All tied boundary IDs are flagged. The unique-pair mean gives identical REF and ALT window inputs one vote per distinct input tuple. See [methods in Russian](ROBUST_RU.md).
+
 ## Reading the reports
 
-The summary uses **ALT − REF** in kcal/mol. A negative value means lower predicted energy for ALT. The original distribution analysis and two-standard-deviation outlier tables use **REF − ALT**. Their signs are reversed relative to the summary.
+The summary uses **ALT − REF** in kcal/mol. A negative value means lower predicted energy for ALT. All current difference distributions and outlier tables use this same convention. Older diff JSON and outlier TXT files used REF − ALT. Regenerate those files before comparing releases.
 
 | Output under `report/` | Contents |
 | --- | --- |
 | `index.html`, `summary.csv` | Mean energy changes, ranges in CSV and links by sample |
+| `_cohort/robust/index.html`, `summary.csv`, `summary.json`, `constructs.csv` | Both tails of energy changes, robust Z, rank shifts and all tied extremes |
 | `<sample>/comparison.html` | All three energy channels on shared REF and ALT axes |
 | `<sample>/*_comparison_interactive.html` | One scatter per channel. Select a point to inspect a construct, its arm positions, sequence windows and three energy pairs |
 | `<sample>/*_master_data.json` | Paired measurements, variant positions, alleles and construct metadata |
@@ -92,11 +109,15 @@ The summary uses **ALT − REF** in kcal/mol. A negative value means lower predi
 
 EnergyLeft compares windows 1 and 2, EnergyRight compares windows 3 and 4, and Energy uses the combined windows 5 and 6. The engine calculates the combined energy independently. Do not sum the two component energies.
 
+The combined duplex uses W1+NNN+W3 against W2+NNN+W4. The antiparallel alignment precludes simultaneous W1–W2 and W3–W4 contacts. NNN supplies three positions per strand, with no genomic distance term. The original engine uses RNA parameters. Treat this output as a sequence score pending validation of strand order and DNA thermodynamics.
+
+The robust CSV includes the signed weight-based score W = (ALT − REF) × (|ALT| + |REF|) / 2 in squared energy units and both factors. Its maxima are descriptive. Group BH adjustment tests paired shifts and does not calibrate these maxima.
+
 Use the scatter filters to search by sequence, position or energy and download selected points as CSV or JSON. Statistical reports include paired Wilcoxon tests, distribution summaries and tail fits where the data support them. Overlapping constructs share sequence, so interpret these tests as exploratory.
 
 ## Cohort and cross-variant analysis
 
-Every run builds the cohort report before archiving. Follow the first link in `report/index.html` to `report/_cohort/index.html`. The report also includes `statistics.csv` and `statistics.json`. The sample name `_cohort` is reserved.
+Every run builds the cohort report before archiving. Follow the cohort link in `report/index.html` to `report/_cohort/index.html`. The report also includes `statistics.csv` and `statistics.json`. The sample name `_cohort` is reserved.
 
 Each channel has histograms, empirical cumulative distributions and descriptive statistics for REF, ALT and paired ALT − REF. Two weighting schemes answer different questions.
 
