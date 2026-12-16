@@ -164,8 +164,8 @@ def finish(run, label=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["upstream", "diid"], default="diid",
-                        help="Original scoring or oriented DNA scoring (default: diid)")
+    parser.add_argument("--mode", choices=["upstream", "diid", "fast"], default="diid",
+                        help="Upstream, oriented DNA (default: diid), or experimental native SNV scan")
     parser.add_argument("--input", type=Path, default=PREP / "fastas")
     parser.add_argument("--region", choices=["Short_Test", "Full"], default="Short_Test")
     parser.add_argument("--engine", choices=["native", "docker"], default="native")
@@ -173,7 +173,18 @@ def main():
     parser.add_argument("--steps", nargs=3, type=int, metavar=("CENTER", "LOOP1", "LOOP2"),
                         help="Positive strides in bp for the center, arm 3 and arm 4")
     parser.add_argument("--count-only", action="store_true", help="Count REF rows without launching the engine")
+    parser.add_argument("--workers", type=int, help="fast only, processes across samples")
+    parser.add_argument("--pairs", action="store_true", help="fast only, save paired rows")
     args = parser.parse_args()
+    if args.mode == "fast":
+        if args.engine != "native" or args.count_only:
+            parser.error("fast requires native execution and does not enumerate the full REF grid")
+        if args.workers is not None and args.workers < 1:
+            parser.error("--workers must be positive")
+        if not (ROOT / "blocks.so").is_file() or not (ROOT / "fastscan.py").is_file():
+            parser.error("fast requires a native build in the experimental checkout. See FAST_RU.md")
+    elif args.pairs or args.workers is not None:
+        parser.error("--pairs and --workers require --mode fast")
     if args.steps and min(args.steps) < 1:
         parser.error("--steps requires three positive integers")
     if args.count_only:
@@ -190,6 +201,16 @@ def main():
         return
     run = args.output.resolve() / uuid.uuid4().hex
     print(f"Run directory: {run}", flush=True)
+    if args.mode == "fast":
+        command = [sys.executable, str(ROOT / "fastscan.py"), "--input", str(args.input),
+                   "--output", str(run), "--region", args.region,
+                   "--workers", str(args.workers or 1)]
+        if args.steps:
+            command.extend(["--steps", *map(str, args.steps)])
+        if args.pairs:
+            command.append("--pairs")
+        subprocess.run(command, check=True)
+        return
     prepare(run, args.input, args.region, args.steps, args.mode)
     calculate(run, args.engine)
     label = ("Upstream MitoFragilityScore · ViennaRNA defaults" if args.mode == "upstream"

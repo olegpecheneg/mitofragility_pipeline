@@ -1,5 +1,7 @@
 # MitoFragility Pipeline
 
+For an experimental native streaming scan of single substitutions on Linux, see [FAST_RU.md](FAST_RU.md). The energy-only path skips unaffected constructs and caches partial duplex calculations. Use the standard workflow below for full structural reports.
+
 How does a single mitochondrial DNA substitution change predicted duplex energies for sequence windows selected under the DIID hypothesis?
 
 DIID stands for *Direct–Inverted–Inverted–Direct*. In this arrangement, a pair of direct repeats flanks a pair of inverted repeats. Shamanskiy et al. proposed that these nested repeats can bring distant sites of mitochondrial DNA into contact during replication and contribute to deletion formation.
@@ -14,12 +16,15 @@ I wrote the [data preparation and analysis code](DataPreparing), automated execu
 
 ## Scoring modes
 
-The thesis-era wrapper is preserved at `df70bea`. The current CLI, paired reports and statistics were revised after the thesis with AI assistance. Both modes use the same input handling and current reporting code.
+The thesis-era wrapper is preserved at `df70bea`. The current CLI, paired reports and statistics were revised after the thesis with AI assistance. Both report modes use the same input handling and current reporting code.
 
 | Mode | Scoring | Output |
 |---|---|---|
 | `--mode upstream` | Unmodified MitoFragilityScore Python sources, original windows and ViennaRNA defaults | Paired reports without contact annotations |
 | `--mode diid` (default) | Oriented windows, restricted contacts and DNA Mathews 2004 | Paired reports and contacts.csv |
+| `--mode fast` | Experimental native C solver for oriented DNA, one SNV per full-length FASTA | Energy summaries and optional paired rows, no structural report |
+
+The fast solver was developed with AI assistance after the thesis. Build it on Linux following [FAST_RU.md](FAST_RU.md). The Docker image supports upstream and diid only.
 
 With dependencies installed, compare the same FASTA directory in two fresh runs.
 
@@ -35,7 +40,7 @@ Each run records its mode in manifest.json. The upstream option reproduces the o
 Use Linux x86-64 or WSL2 with Docker running. Clone recursively to retrieve both pinned submodules. If you already have this revision with the submodules checked out, start at the build step.
 
 ```bash
-git clone --branch release/diid --recurse-submodules https://github.com/olegpecheneg/mitofragility_pipeline.git
+git clone --branch experimental/fast-core --recurse-submodules https://github.com/olegpecheneg/mitofragility_pipeline.git
 cd mitofragility_pipeline
 bash scripts/build.sh
 mkdir -p results

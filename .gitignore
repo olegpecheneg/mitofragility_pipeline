@@ -23,3 +23,5 @@ prepared/
 tables/
 *.sif
 *.tar
+
+blocks.so
