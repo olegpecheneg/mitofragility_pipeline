@@ -31,3 +31,7 @@ MitoFragilityScore/Sequences/**
 !MitoFragilityScore/Sequences/Reference/
 MitoFragilityScore/Sequences/Reference/**
 !MitoFragilityScore/Sequences/Reference/Homo_sapiens_assembly38.chrM.fasta
+
+!diid.py
+!tests/test_review.py
+!tests/test_diid.py

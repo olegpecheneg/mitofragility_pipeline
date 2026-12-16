@@ -27,6 +27,21 @@ class PipelineTests(unittest.TestCase):
     def add(self, name):
         shutil.copy(ENGINE / "Individuals/test_individual_1.fasta", self.inputs / (name + ".fasta"))
 
+    def test_upstream_preserves_python_sources(self):
+        self.add("fixture")
+        prepare(self.run, self.inputs, "Short_Test", mode="upstream")
+        self.assertEqual(read(self.run / "manifest.json")["mode"], "upstream")
+        self.assertFalse((self.run / "src/diid.py").exists())
+        for path in (ENGINE / "src").glob("*.py"):
+            self.assertEqual(path.read_bytes(), (self.run / "src" / path.name).read_bytes())
+
+    def test_default_is_oriented_dna(self):
+        self.add("fixture")
+        prepare(self.run, self.inputs, "Short_Test")
+        manifest = read(self.run / "manifest.json")
+        self.assertEqual((manifest["mode"], manifest["parameters"]), ("diid", "DNA Mathews 2004"))
+        self.assertTrue((self.run / "src/diid.py").exists())
+
     def test_group_only_contains_selected_files(self):
         self.add("patient_001")
         prepare(self.run, self.inputs, "Short_Test")

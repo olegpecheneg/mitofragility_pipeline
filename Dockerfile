@@ -7,7 +7,7 @@ RUN python -m pip install --no-cache-dir --no-compile --require-hashes --only-bi
     && python -m pip check
 COPY DataPreparing/ DataPreparing/
 COPY MitoFragilityScore/ MitoFragilityScore/
-COPY pipeline.py ./
+COPY pipeline.py diid.py ./
 COPY tests/ tests/
 RUN mkdir -p /output /input && chown 10001:10001 /output
 USER 10001:10001

@@ -12,12 +12,30 @@ I developed the workflow for my bioengineering and bioinformatics thesis at Imma
 
 I wrote the [data preparation and analysis code](DataPreparing), automated execution on a Linux cluster, and implemented construct matching, statistical analysis and interactive reports. I used the DIID hypothesis from Shamanskiy et al. and the [MitoFragilityScore](MitoFragilityScore) engine by Nathan Fiorellino for construct generation, ViennaRNA energy calculations and fragility scoring.
 
+## Scoring modes
+
+The thesis-era wrapper is preserved at `df70bea`. The current CLI, paired reports and statistics were revised after the thesis with AI assistance. Both modes use the same input handling and current reporting code.
+
+| Mode | Scoring | Output |
+|---|---|---|
+| `--mode upstream` | Unmodified MitoFragilityScore Python sources, original windows and ViennaRNA defaults | Paired reports without contact annotations |
+| `--mode diid` (default) | Oriented windows, restricted contacts and DNA Mathews 2004 | Paired reports and contacts.csv |
+
+With dependencies installed, compare the same FASTA directory in two fresh runs.
+
+```bash
+python pipeline.py --mode upstream --input samples --output results/upstream
+python pipeline.py --mode diid --input samples --output results/diid
+```
+
+Each run records its mode in manifest.json. The upstream option reproduces the original scoring code within the current environment. Historical outputs can also depend on library versions and input selection. Comparing modes changes orientation, constraints and parameters together. The model description below applies to diid. The independent `--engine` option selects where scoring runs.
+
 ## Quick start with Docker
 
 Use Linux x86-64 or WSL2 with Docker running. Clone recursively to retrieve both pinned submodules. If you already have this revision with the submodules checked out, start at the build step.
 
 ```bash
-git clone --recurse-submodules https://github.com/olegpecheneg/mitofragility_pipeline.git
+git clone --branch release/diid --recurse-submodules https://github.com/olegpecheneg/mitofragility_pipeline.git
 cd mitofragility_pipeline
 bash scripts/build.sh
 mkdir -p results
@@ -109,7 +127,17 @@ The summary uses **ALT − REF** in kcal/mol. A negative value means lower predi
 
 EnergyLeft compares windows 1 and 2, EnergyRight compares windows 3 and 4, and Energy uses the combined windows 5 and 6. The engine calculates the combined energy independently. Do not sum the two component energies.
 
-The combined duplex uses W1+NNN+W3 against W2+NNN+W4. The antiparallel alignment precludes simultaneous W1–W2 and W3–W4 contacts. NNN supplies three positions per strand, with no genomic distance term. The original engine uses RNA parameters. Treat this output as a sequence score pending validation of strand order and DNA thermodynamics.
+The oriented model reads the three complementary fragments in reverse coordinate order. W1 and W2 represent arms 2 and 3. W3 and W4 represent arms 1 and 4. The combined strands are W1+NNN+W3 and W4+NNN+W2. ViennaRNA hard constraints restrict the minimum-energy duplex to W1–W2 and W3–W4 contacts. Either interaction alone is sufficient. The two individual channels still use duplexfold. The combined channel uses fold_compound.mfe with intermolecular contacts only. The wrapper adapts the isolated run copy of the upstream engine.
+
+All three channels use [DNA Mathews 2004](https://viennarna.readthedocs.io/latest/advanced_usage.html) at 37 °C. Each engine process loads the parameters before computing any energies. Run through pipeline.py to apply these settings. The unmodified upstream checkout alone does not apply the wrapper. The three unpaired spacer positions are retained. The model has no genomic distance term. Interpret the results as sequence scores. The run manifest records the parameter set and temperature.
+
+EnergyLeft and EnergyRight retain their original meaning as isolated II and DD windows. The extra columns energy_ii_only and energy_dd_only give the corresponding one-block minima in the combined strands with the NNN boundary retained. See report/contacts.csv for REF, ALT and signed changes for all four values.
+
+### Grid size
+
+Use `python pipeline.py --region Full --steps 10 10 10 --count-only` to count reference constructs before scheduling. The three positive integers set the center, loop 1 and loop 2 strides in bases. Defaults remain 50, 50, 50. To run a chosen grid, supply the same options without `--count-only` and specify the FASTA input directory. Every run stores the grid in manifest.json. The count excludes ALT rows and is independent of the number of input FASTAs.
+
+The table report/contacts.csv contains both structures and contact counts for variant-bearing constructs. All reference structures are in Energies/*/*-EF.csv. See [MODEL_RU.md](MODEL_RU.md) for validation and limitations.
 
 The robust CSV includes the signed weight-based score W = (ALT − REF) × (|ALT| + |REF|) / 2 in squared energy units and both factors. Its maxima are descriptive. Group BH adjustment tests paired shifts and does not calibrate these maxima.
 
